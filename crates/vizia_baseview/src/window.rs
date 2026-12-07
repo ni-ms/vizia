@@ -20,6 +20,7 @@ use crate::proxy::ProxyQueue;
 use crate::sync_waker::{SyncWakerGuard, register_window, wake};
 use vizia_core::backend::*;
 use vizia_core::prelude::*;
+use vizia_reactive::Scope;
 
 /// Handles a vizia_baseview application
 pub(crate) struct ViziaWindow {
@@ -28,11 +29,15 @@ pub(crate) struct ViziaWindow {
     on_idle: Option<Box<dyn Fn(&mut Context) + Send>>,
     // Droping this deregister the waker on drop.
     _sync_waker: Option<SyncWakerGuard>,
+    /// Owns the signals created while building the application. The reactive runtime is
+    /// thread-local and outlives the window (hosts may reopen an editor on the same thread), so
+    /// the scope is disposed on drop.
+    scope: Scope,
 }
 
 impl ViziaWindow {
     fn new(
-        mut cx: BackendContext,
+        ignore_default_theme: bool,
         win_desc: WindowDescription,
         frame_policy: FramePolicy,
         window: WindowContext,
@@ -47,6 +52,9 @@ impl ViziaWindow {
         // nobody drains). `on_frame_update` later calls `Runtime::drain_pending_work` to
         // apply those effects on this thread.
         Runtime::init_on_ui_thread();
+
+        let scope = Scope::new();
+        let mut cx = build_context(scope, ignore_default_theme);
 
         // The runner owns the queue and drains it in `on_frame_update`.
         // proxies only hold a weak reference, so sending fails once the window is closed.
@@ -128,7 +136,7 @@ impl ViziaWindow {
 
         cx.context().add_built_in_styles();
         if let Some(builder) = builder {
-            (builder)(cx.context());
+            scope.enter(|| (builder)(cx.context()));
         }
 
         let application = ApplicationRunner::new(
@@ -145,7 +153,7 @@ impl ViziaWindow {
         );
         unsafe { context.make_not_current() }.expect("Failed to make GL context not current");
 
-        ViziaWindow { application: RefCell::new(application), on_idle, _sync_waker: guard }
+        ViziaWindow { application: RefCell::new(application), on_idle, _sync_waker: guard, scope }
     }
 
     /// Open a new child window.
@@ -173,15 +181,9 @@ impl ViziaWindow {
             window_settings,
             move |window: WindowContext| -> Result<ViziaWindow, HandlerError> {
                 Runtime::init_on_ui_thread();
-                let mut cx = Context::new();
-
-                cx.ignore_default_theme = ignore_default_theme;
-                cx.add_built_in_styles();
-
-                let cx = BackendContext::new(cx);
 
                 Ok(ViziaWindow::new(
-                    cx,
+                    ignore_default_theme,
                     win_desc,
                     frame_policy,
                     window,
@@ -272,15 +274,9 @@ impl ViziaWindow {
             window_settings,
             move |window: WindowContext| -> Result<ViziaWindow, HandlerError> {
                 Runtime::init_on_ui_thread();
-                let mut cx = Context::new();
-
-                cx.ignore_default_theme = ignore_default_theme;
-                cx.add_built_in_styles();
-
-                let cx = BackendContext::new(cx);
 
                 Ok(ViziaWindow::new(
-                    cx,
+                    ignore_default_theme,
                     win_desc,
                     frame_policy,
                     window,
@@ -366,8 +362,22 @@ impl WindowHandler for ViziaWindow {
     }
 }
 
+/// Creates the context inside `scope`, so the signals created by `Context::new` (such as the
+/// environment's) are disposed with it.
+fn build_context(scope: Scope, ignore_default_theme: bool) -> BackendContext {
+    scope.enter(|| {
+        let mut cx = Context::new();
+        cx.ignore_default_theme = ignore_default_theme;
+        cx.add_built_in_styles();
+        BackendContext::new(cx)
+    })
+}
+
 impl Drop for ViziaWindow {
     fn drop(&mut self) {
+        // Dispose before deregistering: disposal only reaches this thread's runtime while the
+        // thread is still registered as a UI thread.
+        self.scope.dispose();
         Runtime::deinit_on_ui_thread();
     }
 }
@@ -499,6 +509,17 @@ mod tests {
 
     fn logical(width: f64, height: f64) -> Option<Size> {
         Some(Size::Logical(LogicalSize::new(width, height)))
+    }
+
+    #[test]
+    fn context_signals_are_disposed_with_the_window_scope() {
+        let scope = Scope::new();
+        let mut cx = build_context(scope, false);
+        let locale = cx.context().environment().locale;
+        assert!(locale.try_get_untracked().is_some());
+
+        scope.dispose();
+        assert!(locale.try_get_untracked().is_none());
     }
 
     #[test]
