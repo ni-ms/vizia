@@ -233,15 +233,9 @@ impl ViziaWindow {
             window_settings,
             move |window: WindowContext| -> Result<ViziaWindow, HandlerError> {
                 Runtime::init_on_ui_thread();
-                let mut cx = Context::new();
-
-                cx.ignore_default_theme = ignore_default_theme;
-                cx.add_built_in_styles();
-
-                let cx = BackendContext::new(cx);
 
                 Ok(ViziaWindow::new(
-                    cx,
+                    ignore_default_theme,
                     win_desc,
                     frame_policy,
                     window,
