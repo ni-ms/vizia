@@ -1272,16 +1272,15 @@ impl<'a> EventContext<'a> {
 
     /// Modifies the state of an existing timer with the provided `Timer` id.
     pub fn modify_timer(&mut self, timer: Timer, timer_function: impl Fn(&mut TimerState)) {
-        while let Some(next_timer_state) = self.running_timers.peek() {
-            if next_timer_state.id == timer {
-                let mut timer_state = self.running_timers.pop().unwrap();
-
-                (timer_function)(&mut timer_state);
-
-                self.running_timers.push(timer_state);
-
-                return;
+        // Fixed: upstream looped on peek() without popping (infinite loop
+        // whenever another timer sat at the heap top).
+        if self.running_timers.iter().any(|state| state.id == timer) {
+            let mut states = std::mem::take(&mut *self.running_timers).into_vec();
+            for state in states.iter_mut().filter(|state| state.id == timer) {
+                (timer_function)(state);
             }
+            *self.running_timers = states.into();
+            return;
         }
 
         for pending_timer in self.timers.iter_mut() {
@@ -1296,16 +1295,8 @@ impl<'a> EventContext<'a> {
         timer: Timer,
         timer_function: impl Fn(&TimerState) -> T,
     ) -> Option<T> {
-        while let Some(next_timer_state) = self.running_timers.peek() {
-            if next_timer_state.id == timer {
-                let timer_state = self.running_timers.pop().unwrap();
-
-                let t = (timer_function)(&timer_state);
-
-                self.running_timers.push(timer_state);
-
-                return Some(t);
-            }
+        if let Some(state) = self.running_timers.iter().find(|state| state.id == timer) {
+            return Some(timer_function(state));
         }
 
         for pending_timer in self.timers.iter() {

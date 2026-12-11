@@ -729,16 +729,16 @@ impl Context {
 
     /// Modifies the state of an existing timer with the provided `Timer` id.
     pub fn modify_timer(&mut self, timer: Timer, timer_function: impl Fn(&mut TimerState)) {
-        while let Some(next_timer_state) = self.running_timers.peek() {
-            if next_timer_state.id == timer {
-                let mut timer_state = self.running_timers.pop().unwrap();
-
-                (timer_function)(&mut timer_state);
-
-                self.running_timers.push(timer_state);
-
-                return;
+        // Upstream peeked at the heap top in a loop without ever popping, so
+        // with any other timer at the top this spun forever and froze the UI.
+        // Rebuild the heap with the matching timer modified instead.
+        if self.running_timers.iter().any(|state| state.id == timer) {
+            let mut states = std::mem::take(&mut self.running_timers).into_vec();
+            for state in states.iter_mut().filter(|state| state.id == timer) {
+                (timer_function)(state);
             }
+            self.running_timers = states.into();
+            return;
         }
 
         for pending_timer in self.timers.iter_mut() {

@@ -64,7 +64,7 @@ define_property! {
         "max-vertical-gap": MaxVerticalGap(Units),
 
         // Padding
-        "padding": Padding(Units),
+        "padding": Padding(Rect<Units>),
         "padding-left": PaddingLeft(Units),
         "padding-right": PaddingRight(Units),
         "padding-top": PaddingTop(Units),

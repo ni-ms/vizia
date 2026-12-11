@@ -1333,11 +1333,12 @@ impl Style {
             }
 
             // Padding
-            Property::Padding(padding) => {
-                self.padding_left.insert_rule(rule_id, padding);
-                self.padding_right.insert_rule(rule_id, padding);
-                self.padding_top.insert_rule(rule_id, padding);
-                self.padding_bottom.insert_rule(rule_id, padding);
+            // Local fix: CSS-style 1-4 value shorthand (top right bottom left).
+            Property::Padding(vizia_style::Rect(top, right, bottom, left)) => {
+                self.padding_top.insert_rule(rule_id, top);
+                self.padding_right.insert_rule(rule_id, right);
+                self.padding_bottom.insert_rule(rule_id, bottom);
+                self.padding_left.insert_rule(rule_id, left);
             }
 
             Property::PaddingLeft(padding_left) => {
